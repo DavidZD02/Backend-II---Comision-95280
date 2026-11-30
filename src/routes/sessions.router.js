@@ -6,7 +6,7 @@ import { passportCall } from "../middlewares/passportCall.middleware.js";
 export default function createSessionsRouter(sessionsService) {
   const router = Router();
   router.post("/register", passportCall("register"), register);
-  router.post("/login", login(sessionsService));
+  router.post("/login", passportCall("login"), login);
   router.get("/current", auth, current);
   router.post("/logout", logout);
 

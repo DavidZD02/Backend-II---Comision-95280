@@ -1,7 +1,6 @@
 import UserDTO from "../dto/user.dto.js";
 import AppError from "../utils/appError.js";
 import { createHash, isValidPassword } from "../utils/hash.js";
-import { generateToken } from "../utils/jwt.js";
 import { validateRequiredStrings } from "../utils/validation.js";
 
 export default class SessionsService {
@@ -49,7 +48,6 @@ export default class SessionsService {
     AppError.assert(existingUser, "Credenciales inválidas", 401);
     const isPasswordValid = await isValidPassword(password, existingUser.password);
     AppError.assert(isPasswordValid, "Credenciales inválidas", 401);
-    const token = generateToken({ id: existingUser._id, email: existingUser.email, role: existingUser.role });
-    return { token, user: new UserDTO(existingUser) };
+    return new UserDTO(existingUser);
   }
 }
