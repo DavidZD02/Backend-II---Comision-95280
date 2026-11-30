@@ -12,6 +12,13 @@ Proyecto del curso Backend II, organizado por capas y construido por entregas:
 | Pre-entrega 2 | Registro seguro de usuarios (`POST /api/sessions/register`): validación, normalización de email, hash de contraseña con bcrypt y persistencia en MongoDB |
 | **Pre-entrega 3** | **Autenticación con JWT y cookies**: login, cookie `currentUser` HttpOnly, ruta protegida `GET /api/sessions/current` y logout |
 
+### Mejoras a partir del feedback de la Pre-entrega 2
+
+- **Tests automatizados** del endpoint de registro con `node:test`, supertest y una base MongoDB en memoria (ver [Tests](#tests)).
+- **Condición de carrera del índice único:** si dos registros simultáneos con el mismo email superan la validación previa, MongoDB rechaza el segundo (error `E11000`) y el DAO lo traduce a `409`, en lugar de responder `500`.
+- **Validación más precisa:** se distinguen los campos que faltan, los que no son texto y los que están vacíos (solo espacios), indicando en el mensaje qué campos fallaron.
+- **Commits descriptivos** con prefijos (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`).
+
 ## Temática
 
 **Torneos deportivos con inscripción individual.** Cada jugador se inscribe por su cuenta a un torneo (ajedrez, tenis, pádel, atletismo, e-sports 1v1, etc.).
@@ -34,6 +41,12 @@ Proyecto del curso Backend II, organizado por capas y construido por entregas:
 - bcrypt (hash de contraseñas)
 - jsonwebtoken (generación y verificación de JWT)
 - cookie-parser (lectura de cookies)
+
+Desarrollo y pruebas:
+
+- `node:test` y `node:assert` (test runner nativo de Node)
+- supertest (peticiones HTTP a la app sin levantar el servidor)
+- mongodb-memory-server (MongoDB temporal en memoria para los tests)
 
 ## Instalación
 
@@ -101,6 +114,7 @@ Error: faltan las siguientes variables de entorno: MONGO_URL
 ```bash
 npm start      # arranque normal
 npm run dev    # modo desarrollo (reinicia al guardar cambios)
+npm test       # ejecuta los tests automatizados (ver sección Tests)
 ```
 
 Si todo sale bien, verás en consola:
@@ -192,16 +206,21 @@ Cualquier otro campo del body se **ignora**. En particular, `role` **no puede en
 }
 ```
 
-**Response `400`** (datos inválidos). Posibles mensajes:
+**Response `400`** (datos inválidos). Las validaciones se aplican en este orden, y los mensajes indican qué campos fallaron:
 
-| Causa | `message` |
-|---|---|
-| Falta algún campo obligatorio | `Faltan campos obligatorios` |
-| Algún campo no es texto (por ejemplo `"email": 12345`) | `Los campos deben ser de tipo string` |
-| Email con formato inválido | `Formato de email inválido` |
-| Contraseña demasiado corta | `La contraseña debe tener al menos 6 caracteres` |
+| Orden | Causa | `message` (ejemplo) |
+|---|---|---|
+| 1 | Falta algún campo (`undefined` o `null`) | `Faltan campos obligatorios: first_name, email` |
+| 2 | Algún campo no es texto (por ejemplo `"first_name": 0`) | `Los siguientes campos deben ser de tipo string: first_name` |
+| 3 | Algún campo está vacío o solo tiene espacios | `Los siguientes campos no pueden estar vacíos: first_name` |
+| 4 | Email con formato inválido | `Formato de email inválido` |
+| 5 | Contraseña demasiado corta | `La contraseña debe tener al menos 6 caracteres` |
 
-**Response `409`** (email ya registrado; la comparación se hace sobre el email normalizado):
+```json
+{ "status": "error", "message": "Faltan campos obligatorios: first_name, email" }
+```
+
+**Response `409`** (email ya registrado; la comparación se hace sobre el email normalizado). También se responde `409` si dos registros simultáneos usan el mismo email (ver [Seguridad](#registro)):
 
 ```json
 { "status": "error", "message": "El email ya está registrado" }
@@ -229,10 +248,10 @@ Además, la respuesta incluye el header:
 Set-Cookie: currentUser=<JWT>; Max-Age=3600; Path=/; Expires=...; HttpOnly; SameSite=Lax
 ```
 
-**Response `400`** (falta `email` o `password`, o no son texto):
+**Response `400`** (falta `email` o `password`, no son texto, están vacíos o el email tiene formato inválido):
 
 ```json
-{ "status": "error", "message": "Faltan campos obligatorios" }
+{ "status": "error", "message": "Faltan campos obligatorios: password" }
 ```
 
 **Response `401`** (el email no existe **o** la contraseña es incorrecta; el mensaje es el mismo en ambos casos):
@@ -310,27 +329,18 @@ curl http://localhost:8080/api/sessions/current -b cookies.txt   # → 401
 
 ### Casos verificados
 
-**Registro**
+**Registro:** cubierto por los tests automatizados (ver [Tests](#tests)).
+
+**Autenticación** (verificado manualmente en Postman):
 
 | # | Caso | Resultado esperado |
 |---|---|---|
-| 1 | Registro exitoso | `201` con email normalizado y sin `password` |
-| 2 | Campos faltantes | `400` `Faltan campos obligatorios` |
-| 3 | Email con formato inválido | `400` `Formato de email inválido` |
-| 4 | Email ya registrado | `409` `El email ya está registrado` |
-| 5 | Contraseña en la base de datos | Hash que empieza por `$2b$10$`, nunca el texto plano |
-| 6 | Envío de `"role": "admin"` en el body | `201` con `"role": "user"` |
-
-**Autenticación**
-
-| # | Caso | Resultado esperado |
-|---|---|---|
-| 7 | Flujo completo: registro → login → `/current` → logout → `/current` | `201` → `200` + cookie → `200` → `200` → `401` |
-| 8 | Login con email inexistente | `401` `Credenciales inválidas` |
-| 9 | Login con contraseña incorrecta | `401` `Credenciales inválidas` (mismo mensaje que el caso 8) |
-| 10 | `/current` sin cookie | `401` `No autenticado` |
-| 11 | `/current` con token manipulado | `401` `No autenticado` |
-| 12 | Payload del JWT | Contiene `id`, `email`, `role`, `iat` y `exp`; nunca `password` |
+| 1 | Flujo completo: registro → login → `/current` → logout → `/current` | `201` → `200` + cookie → `200` → `200` → `401` |
+| 2 | Login con email inexistente | `401` `Credenciales inválidas` |
+| 3 | Login con contraseña incorrecta | `401` `Credenciales inválidas` (mismo mensaje que el caso 2) |
+| 4 | `/current` sin cookie | `401` `No autenticado` |
+| 5 | `/current` con token manipulado | `401` `No autenticado` |
+| 6 | Payload del JWT | Contiene `id`, `email`, `role`, `iat` y `exp`; nunca `password` |
 
 ### Evidencias
 
@@ -354,6 +364,49 @@ Usuario guardado en MongoDB Atlas con la contraseña hasheada:
 
 ![Current sin cookie](docs/current-401.png)
 
+## Tests
+
+Tests de integración del endpoint `POST /api/sessions/register`, en `tests/sessions.register.test.js`.
+
+```bash
+npm test
+```
+
+**No necesitan `.env` ni conexión a Atlas.** Cada ejecución levanta una base MongoDB temporal en memoria (`mongodb-memory-server`), que se elimina al terminar, por lo que los tests nunca tocan la base real. La primera ejecución descarga el binario de MongoDB (unos 100 MB), lo que puede tardar un poco.
+
+Cómo funcionan:
+
+- **supertest** hace las peticiones directamente sobre la `app` exportada por `app.js`, sin levantar el servidor. Por eso `app.js` y `server.js` están separados.
+- Las variables de entorno de prueba se definen **antes** de importar la app, porque `env.config.js` las valida al cargarse.
+- Antes de cada test se vacía la colección `users`, así cada test es independiente del resto.
+
+Casos cubiertos:
+
+| # | Caso | Resultado esperado |
+|---|---|---|
+| 1 | Registro exitoso | `201` con email normalizado, rol `user` y sin `password` |
+| 2 | Campos faltantes | `400` indicando qué campos faltan |
+| 3 | Campo que no es texto (`first_name: 0`) | `400` |
+| 4 | Campo con solo espacios | `400` |
+| 5 | Email con formato inválido | `400` |
+| 6 | Contraseña demasiado corta | `400` |
+| 7 | Email ya registrado (comparando el email normalizado) | `409` |
+| 8 | Contraseña en la base de datos | Hash de bcrypt (`$2b$...`), distinto del texto plano |
+| 9 | Envío de `"role": "admin"` en el body | `201` y rol `user`, tanto en la respuesta como en la base |
+| 10 | Dos registros simultáneos con el mismo email | Uno `201` y otro `409` (no `500`), y un solo usuario en la base |
+
+Salida esperada:
+
+```
+▶ POST /api/sessions/register
+  ✔ registra un usuario y no devuelve la contraseña
+  ...
+  ✔ responde 409 (no 500) si dos registros simultáneos usan el mismo email
+ℹ tests 10
+ℹ pass 10
+ℹ fail 0
+```
+
 ## Seguridad
 
 ### Contraseñas
@@ -366,7 +419,10 @@ Usuario guardado en MongoDB Atlas con la contraseña hasheada:
 
 - **Sin password en la respuesta:** el service devuelve un **DTO** (`src/dto/user.dto.js`) que copia solo los campos públicos. Funciona como lista blanca: un campo sensible que se agregue al modelo en el futuro no se expone a menos que se incluya explícitamente.
 - **Rol no manipulable:** el service desestructura solo `first_name`, `last_name`, `email` y `password` del body; un `role` enviado por el cliente nunca llega a la base de datos.
-- **Email único:** se valida en el service (`409`) y además el modelo define `email` con `unique: true`.
+- **Email único, con dos capas de defensa:**
+  1. El service busca el email antes de crear el usuario y responde `409` si ya existe. Cubre el caso normal.
+  2. El modelo define `email` con `unique: true`. Si dos registros simultáneos superan el paso 1 (condición de carrera), MongoDB rechaza el segundo con el error `E11000`. El DAO (`users.dao.js`) traduce ese error a `AppError` `409`; cualquier otro error de la base se relanza tal cual para que responda `500`. La traducción vive en el DAO porque `E11000` es un detalle de MongoDB que el service no necesita conocer.
+- **Validación de campos:** el helper `validateRequiredStrings` (`src/utils/validation.js`) distingue campos faltantes, de tipo inválido y vacíos, y lo reutilizan el registro y el login. La contraseña se valida con `trim()` pero se guarda sin modificar, para respetar los espacios que el usuario haya elegido.
 
 ### Login y JWT
 
@@ -448,7 +504,7 @@ GET /api/sessions/current
 | **models/** | Schemas de Mongoose (`User`, `Event`). |
 | **dto/** | Definen qué datos salen hacia el cliente (`UserDTO`). |
 | **middlewares/** | Autenticación (`auth`), rutas no encontradas (404) y manejo de errores. |
-| **utils/** | Helpers reutilizables: bcrypt (`hash.js`), JWT (`jwt.js`) y errores con status (`appError.js`). |
+| **utils/** | Helpers reutilizables: bcrypt (`hash.js`), JWT (`jwt.js`), errores con status (`appError.js`) y validación de campos (`validation.js`). |
 
 Las dependencias se inyectan por constructor en `app.js` (`DAO → Repository → Service → Router`), por lo que ninguna capa crea sus propias dependencias. Ni `app.js` ni las rutas contienen lógica de JWT, bcrypt o validación.
 
@@ -522,7 +578,10 @@ Backend-II---Comision-95280/
 │   └── utils/
 │       ├── hash.js
 │       ├── jwt.js
-│       └── appError.js
+│       ├── appError.js
+│       └── validation.js
+├── tests/
+│   └── sessions.register.test.js
 ├── docs/
 │   ├── register-postman.png
 │   ├── register-atlas.png
