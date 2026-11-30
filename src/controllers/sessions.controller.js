@@ -1,4 +1,5 @@
 import { env } from "../config/env.config.js";
+import { generateToken } from "../utils/jwt.js";
 
 const cookieOptions = {
   httpOnly: true,
@@ -7,13 +8,13 @@ const cookieOptions = {
   secure: env.NODE_ENV === "production",
 };
 
-export const register = (sessionsService) => async (req, res) => {
-  const user = await sessionsService.register(req.body);
-  res.status(201).json({ status: "success", payload: user });
+export const register = (req, res) => {
+  res.status(201).json({ status: "success", payload: req.user });
 };
 
-export const login = (sessionsService) => async (req, res) => {
-  const { token } = await sessionsService.login(req.body);
+export const login = (req, res) => {
+  const { id, email, role } = req.user;
+  const token = generateToken({ id, email, role });
   res.cookie("currentUser", token, cookieOptions);
   res.status(200).json({ status: "success", message: "Login correcto" });
 };

@@ -10,9 +10,10 @@ Proyecto del curso Backend II, organizado por capas y construido por entregas:
 |---|---|
 | Pre-entrega 1 | Estructura base por capas, configuración de entorno, `GET /api/health` y `GET /api/events` |
 | Pre-entrega 2 | Registro seguro de usuarios (`POST /api/sessions/register`): validación, normalización de email, hash de contraseña con bcrypt y persistencia en MongoDB |
-| **Pre-entrega 3** | **Autenticación con JWT y cookies**: login, cookie `currentUser` HttpOnly, ruta protegida `GET /api/sessions/current` y logout |
+| Pre-entrega 3 | Autenticación con JWT y cookies: login, cookie `currentUser` HttpOnly, ruta protegida `GET /api/sessions/current` y logout |
+| **Pre-entrega 4** | **Autenticación centralizada con Passport.js**: registro, login y ruta protegida pasan por las estrategias `register`, `login` y `current`. El contrato externo de la API no cambia (ver [Autenticación con Passport](#autenticación-con-passport)) |
 
-### Mejoras a partir del feedback de la Pre-entrega 2
+### Mejoras incorporadas en la Pre-entrega 3 a partir del feedback de la Pre-entrega 2
 
 - **Tests automatizados** del endpoint de registro con `node:test`, supertest y una base MongoDB en memoria (ver [Tests](#tests)).
 - **Condición de carrera del índice único:** si dos registros simultáneos con el mismo email superan la validación previa, MongoDB rechaza el segundo (error `E11000`) y el DAO lo traduce a `409`, en lugar de responder `500`.
@@ -41,6 +42,9 @@ Proyecto del curso Backend II, organizado por capas y construido por entregas:
 - bcrypt (hash de contraseñas)
 - jsonwebtoken (generación y verificación de JWT)
 - cookie-parser (lectura de cookies)
+- passport (autenticación centralizada por estrategias)
+- passport-custom (estrategias `register` y `login`)
+- passport-jwt (estrategia `current`)
 
 Desarrollo y pruebas:
 
@@ -128,14 +132,14 @@ Servidor corriendo en http://localhost:8080 (development)
 
 Base URL: `http://localhost:8080`
 
-| Método | Ruta | Descripción | Autenticación |
-|---|---|---|---|
-| GET | `/api/health` | Verifica que el servidor está activo | No |
-| GET | `/api/events` | Lista los torneos | No |
-| POST | `/api/sessions/register` | Registra un usuario con rol `user` | No |
-| POST | `/api/sessions/login` | Valida credenciales y guarda el JWT en la cookie `currentUser` | No |
-| GET | `/api/sessions/current` | Devuelve el usuario autenticado | **Sí** (cookie `currentUser`) |
-| POST | `/api/sessions/logout` | Elimina la cookie `currentUser` | No |
+| Método | Ruta | Descripción | Estrategia de Passport | Autenticación |
+|---|---|---|---|---|
+| GET | `/api/health` | Verifica que el servidor está activo | — | No |
+| GET | `/api/events` | Lista los torneos | — | No |
+| POST | `/api/sessions/register` | Registra un usuario con rol `user` | `register` | No |
+| POST | `/api/sessions/login` | Valida credenciales y guarda el JWT en la cookie `currentUser` | `login` | No |
+| GET | `/api/sessions/current` | Devuelve el usuario autenticado | `current` | **Sí** (cookie `currentUser`) |
+| POST | `/api/sessions/logout` | Elimina la cookie `currentUser` | — | No |
 
 Todas las respuestas de error tienen la forma:
 
@@ -228,7 +232,7 @@ Cualquier otro campo del body se **ignora**. En particular, `role` **no puede en
 
 ### `POST /api/sessions/login`
 
-Valida las credenciales y, si son correctas, genera un JWT y lo guarda en la cookie `currentUser`.
+Pasa por la estrategia `login`, que valida las credenciales. Si son correctas, el controller genera el JWT y lo guarda en la cookie `currentUser`.
 
 **Request:**
 
@@ -262,7 +266,7 @@ Set-Cookie: currentUser=<JWT>; Max-Age=3600; Path=/; Expires=...; HttpOnly; Same
 
 ### `GET /api/sessions/current`
 
-Ruta protegida: pasa por el middleware `auth`, que lee la cookie `currentUser` y verifica el JWT.
+Ruta protegida: pasa por la estrategia `current` (passport-jwt), que lee la cookie `currentUser` y verifica el JWT.
 
 **Request:** sin body. La cookie `currentUser` se envía automáticamente después del login (Postman y los navegadores la guardan por dominio).
 
@@ -287,7 +291,7 @@ Ruta protegida: pasa por el middleware `auth`, que lee la cookie `currentUser` y
 
 ### `POST /api/sessions/logout`
 
-Elimina la cookie `currentUser`. No requiere estar autenticado, para que un usuario con un token expirado también pueda limpiar su cookie.
+Elimina la cookie `currentUser`. No pasa por Passport ni requiere estar autenticado, para que un usuario con un token expirado también pueda limpiar su cookie.
 
 **Request:** sin body.
 
@@ -430,7 +434,8 @@ Salida esperada:
 - **Payload mínimo:** el JWT contiene solo `{ id, email, role }` (más `iat` y `exp`, que agrega la librería). El payload de un JWT se puede decodificar sin la clave, por eso **nunca** incluye la contraseña.
 - **Firma:** el token se firma con `JWT_SECRET`, leído de las variables de entorno y nunca escrito en el código. Si alguien modifica el payload (por ejemplo, cambia el `role`), la firma deja de coincidir y el token se rechaza.
 - **Expiración:** configurable con `JWT_EXPIRES_IN` (por defecto `1h`, igual que la cookie).
-- La lógica de firma y verificación está en el helper `src/utils/jwt.js` (`generateToken` y `verifyToken`).
+- **Generación:** el controller `login` firma el token con el helper `generateToken` (`src/utils/jwt.js`), a partir de `req.user`.
+- **Verificación:** la estrategia `current` (passport-jwt) verifica la firma y la expiración con el mismo `JWT_SECRET`.
 
 ### Cookie `currentUser`
 
@@ -443,26 +448,81 @@ Salida esperada:
 
 Las opciones están definidas una sola vez (`cookieOptions` en `sessions.controller.js`) y se reutilizan en el login y en el logout, ya que `clearCookie` necesita las mismas opciones para que el navegador borre la cookie.
 
-### Middleware `auth`
+## Autenticación con Passport
 
-`src/middlewares/auth.middleware.js` protege las rutas privadas:
+Desde la Pre-entrega 4, toda la autenticación pasa por estrategias de **Passport.js**, centralizadas en `src/config/passport.config.js`. El comportamiento externo de la API es idéntico al de la Pre-entrega 3: mismas rutas, mismos códigos y mismos mensajes (comprobado con los tests automatizados, que no se modificaron).
 
-1. Lee el token de `req.cookies.currentUser` (disponible gracias a `cookie-parser`).
-2. Si no hay token, responde `401`.
-3. Verifica el token con `verifyToken`. Si es inválido o expiró, responde `401`.
-4. Guarda el payload en `req.user` y llama a `next()`.
+### Estrategias implementadas
 
-Se aplica en el router, antes del controller:
+| Estrategia | Paquete | Ruta | Qué hace | Si falla |
+|---|---|---|---|---|
+| `register` | passport-custom | `POST /api/sessions/register` | Llama a `sessionsService.register`, que valida, normaliza el email, verifica la unicidad, hashea la contraseña y crea el usuario con rol `user` | `400` / `409` con el mensaje del service |
+| `login` | passport-custom | `POST /api/sessions/login` | Llama a `sessionsService.login`, que valida los campos y compara la contraseña con bcrypt | `400` (campos) / `401` `Credenciales inválidas` |
+| `current` | passport-jwt | `GET /api/sessions/current` | Lee el JWT de la cookie `currentUser` (con un extractor propio), verifica firma y expiración, y deja `{ id, email, role }` en `req.user` | `401` `No autenticado` |
+
+Cuando una estrategia tiene éxito, deja el usuario en **`req.user`**, sin contraseña (`UserDTO` o payload del JWT). El controller trabaja siempre a partir de `req.user`.
+
+### Responsabilidades
+
+- **Las estrategias responden "¿quién es este usuario?"**. La lógica de negocio sigue en `SessionsService` (y su repository y DAO): las estrategias son el punto de entrada y la invocan, para no duplicar código ni saltarse las capas.
+- **El controller genera el JWT y setea la cookie**, no Passport. Así, cualquier estrategia futura (Google, GitHub) termina en la misma cookie con el mismo código.
+- **Logout no pasa por Passport**: solo elimina la cookie.
+- **Sin sesiones de servidor**: todas las estrategias se ejecutan con `{ session: false }`, porque la sesión vive en el JWT de la cookie. Por eso no se usan `passport.session()`, `serializeUser` ni `deserializeUser`.
+
+### `passportCall`: respuestas JSON uniformes
+
+Por defecto, cuando una estrategia falla, Passport responde con texto plano (`Unauthorized`), lo que rompería el formato JSON de la API. El middleware `src/middlewares/passportCall.middleware.js` envuelve `passport.authenticate` con un *custom callback*:
+
+| Resultado de la estrategia | Respuesta |
+|---|---|
+| Error (`done(error)`, por ejemplo un `AppError` del service) | Se envía al `errorHandler` con su status y mensaje |
+| Sin usuario (`done(null, false)`, solo lo produce passport-jwt) | `401` `No autenticado` |
+| Éxito | `req.user` = usuario y continúa al controller |
+
+Para passport-jwt, el mensaje siempre es genérico: no se revela si el token falta, está manipulado (`invalid signature`) o expiró (`jwt expired`).
+
+Las rutas quedan limpias:
 
 ```js
-router.get("/current", auth, current);
+router.post("/register", passportCall("register"), register);
+router.post("/login", passportCall("login"), login);
+router.get("/current", passportCall("current"), current);
+router.post("/logout", logout);
 ```
+
+### ¿Por qué passport-custom y no passport-local?
+
+passport-local valida `email` y `password` **antes** de ejecutar la estrategia y, si falta alguno, responde `400` con su propio mensaje (`"Missing credentials"`). Eso cambiaba el contrato de la API: por ejemplo, un registro sin email respondía `Missing credentials` en lugar de `Faltan campos obligatorios: email`, y el test automatizado correspondiente falló al hacer el refactor.
+
+passport-custom es una estrategia de Passport que recibe `req` y delega toda la validación en el código propio, por lo que las respuestas se mantienen idénticas a las de la Pre-entrega 3.
+
+### Preparado para providers externos
+
+`app.js` solo llama a `initializePassport(sessionsService)` y a `passport.initialize()`; no sabe qué estrategias existen. Para agregar un provider externo (Google, GitHub, etc.) basta con registrar una nueva estrategia dentro de `initializePassport`, **sin tocar `app.js`**, y crear su ruta con `passportCall`. Por ejemplo, con `passport-github2`:
+
+```js
+// En initializePassport (src/config/passport.config.js)
+passport.use(
+  "github",
+  new GitHubStrategy(
+    { clientID: env.GITHUB_CLIENT_ID, clientSecret: env.GITHUB_CLIENT_SECRET, callbackURL: "..." },
+    async (accessToken, refreshToken, profile, done) => {
+      // buscar o crear el usuario a partir de profile y devolverlo con done(null, user)
+    },
+  ),
+);
+
+// En sessions.router.js: el mismo controller login genera el JWT y la cookie
+router.get("/github/callback", passportCall("github"), login);
+```
+
+Como la estrategia deja el usuario en `req.user`, el controller `login` existente genera el JWT y la cookie igual que con email y contraseña.
 
 ## Manejo de errores
 
-El service y el middleware `auth` lanzan errores con la clase `AppError` (`src/utils/appError.js`), que incluye el código HTTP en la propiedad `status`. El método estático `AppError.assert(condición, mensaje, status)` lanza el error si la condición no se cumple.
+El service lanza errores con la clase `AppError` (`src/utils/appError.js`), que incluye el código HTTP en la propiedad `status`. El método estático `AppError.assert(condición, mensaje, status)` lanza el error si la condición no se cumple.
 
-Express 5 envía automáticamente los errores de los controllers `async` al middleware `errorHandler`, que responde con `err.status` (o `500` si no existe). Los errores `4xx` siempre muestran su mensaje; los `500` lo ocultan en producción para no exponer detalles internos.
+Las estrategias de Passport pasan esos errores con `done(error)`, y `passportCall` los envía al middleware `errorHandler`. Express 5 también envía automáticamente los errores de los controllers `async`. El `errorHandler` responde con `err.status` (o `500` si no existe). Los errores `4xx` siempre muestran su mensaje; los `500` lo ocultan en producción para no exponer detalles internos.
 
 ## Arquitectura
 
@@ -476,12 +536,13 @@ Flujo del login:
 
 ```
 POST /api/sessions/login
-  → sessions.router        conecta la ruta con el controller
-  → sessions.controller    pide el token al service, lo guarda en la cookie y responde 200
-  → sessions.service       valida, normaliza el email, busca el usuario, compara con bcrypt y genera el JWT
-  → users.repository       intermediario sin lógica
-  → users.dao              findOne con Mongoose
-  → User (modelo)
+  → sessions.router         conecta la ruta con passportCall("login") y el controller
+  → estrategia "login"      invoca al service
+      → sessions.service    valida, normaliza el email, busca el usuario y compara con bcrypt
+      → users.repository    intermediario sin lógica
+      → users.dao           findOne con Mongoose
+  → passportCall            deja el UserDTO en req.user
+  → sessions.controller     genera el JWT con { id, email, role }, setea la cookie y responde 200
 ```
 
 Flujo de `/current`:
@@ -489,26 +550,27 @@ Flujo de `/current`:
 ```
 GET /api/sessions/current
   → sessions.router
-  → auth.middleware        lee la cookie, verifica el JWT y guarda el payload en req.user
-  → sessions.controller    responde { id, email, role } a partir de req.user
+  → estrategia "current"    lee la cookie, verifica el JWT y devuelve { id, email, role }
+  → passportCall            lo deja en req.user (o responde 401)
+  → sessions.controller     responde { id, email, role } a partir de req.user
 ```
 
 | Capa | Responsabilidad |
 |---|---|
-| **config/** | Carga y valida las variables de entorno (`env.config.js`) y conecta a MongoDB (`database.config.js`). |
-| **routes/** | Definen URLs y métodos HTTP, aplican middlewares y delegan en el controlador. Se crean con *factories* que reciben el service. |
-| **controllers/** | Leen la petición, llaman al service y arman la respuesta HTTP (incluidas las cookies). |
+| **config/** | Carga y valida las variables de entorno (`env.config.js`), conecta a MongoDB (`database.config.js`) y registra las estrategias de Passport (`passport.config.js`). |
+| **routes/** | Definen URLs y métodos HTTP, aplican middlewares (`passportCall`) y delegan en el controlador. `events.router.js` es una *factory* que recibe su service; `sessions.router.js` ya no lo necesita, porque las estrategias lo reciben. |
+| **controllers/** | Arman la respuesta HTTP a partir de `req.user` o del service, incluidos el JWT y la cookie. |
 | **services/** | Lógica de negocio: validaciones, normalización, reglas. No conocen `req` ni `res`. |
 | **repositories/** | Intermediarios entre services y DAO. No saben qué base de datos hay debajo. |
 | **dao/** | Única capa que habla con Mongoose. |
 | **models/** | Schemas de Mongoose (`User`, `Event`). |
 | **dto/** | Definen qué datos salen hacia el cliente (`UserDTO`). |
-| **middlewares/** | Autenticación (`auth`), rutas no encontradas (404) y manejo de errores. |
+| **middlewares/** | Ejecución de estrategias de Passport con respuestas JSON (`passportCall`), rutas no encontradas (404) y manejo de errores. |
 | **utils/** | Helpers reutilizables: bcrypt (`hash.js`), JWT (`jwt.js`), errores con status (`appError.js`) y validación de campos (`validation.js`). |
 
-Las dependencias se inyectan por constructor en `app.js` (`DAO → Repository → Service → Router`), por lo que ninguna capa crea sus propias dependencias. Ni `app.js` ni las rutas contienen lógica de JWT, bcrypt o validación.
+Las dependencias se inyectan en `app.js` (`DAO → Repository → Service`, y luego el service a los routers o a `initializePassport`), por lo que ninguna capa crea sus propias dependencias. Ni `app.js` ni las rutas contienen lógica de JWT, bcrypt, validación ni estrategias.
 
-`app.js` configura Express (middlewares de parseo, routers y composición de capas) y lo exporta; `server.js` conecta a la base de datos y levanta el servidor. Separarlos permite testear la app sin abrir un puerto.
+`app.js` configura Express (middlewares de parseo, `passport.initialize()`, routers y composición de capas) y lo exporta; `server.js` conecta a la base de datos y levanta el servidor. Separarlos permite testear la app sin abrir un puerto.
 
 ## Modelos
 
@@ -548,7 +610,8 @@ Backend-II---Comision-95280/
 │   ├── server.js
 │   ├── config/
 │   │   ├── env.config.js
-│   │   └── database.config.js
+│   │   ├── database.config.js
+│   │   └── passport.config.js
 │   ├── routes/
 │   │   ├── health.router.js
 │   │   ├── events.router.js
@@ -572,7 +635,7 @@ Backend-II---Comision-95280/
 │   ├── dto/
 │   │   └── user.dto.js
 │   ├── middlewares/
-│   │   ├── auth.middleware.js
+│   │   ├── passportCall.middleware.js
 │   │   ├── notFound.middleware.js
 │   │   └── errorHandler.middleware.js
 │   └── utils/
