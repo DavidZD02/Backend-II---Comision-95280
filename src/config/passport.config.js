@@ -3,18 +3,14 @@ import { Strategy as CustomStrategy } from "passport-custom";
 import { Strategy as JwtStrategy } from "passport-jwt";
 import { env } from "./env.config.js";
 
+const cookieExtractor = (req) => req?.cookies?.currentUser ?? null;
+
 export const initializePassport = (sessionsService) => {
   passport.use(
     "register",
-    new CustomStrategy({ passReqToCallback: true }, async (req, done) => {
+    new CustomStrategy(async (req, done) => {
       try {
-        const { first_name, last_name, email, password } = req.body;
-        const user = await sessionsService.register({
-          first_name,
-          last_name,
-          email,
-          password,
-        });
+        const user = await sessionsService.register(req.body);
         return done(null, user);
       } catch (error) {
         return done(error);
@@ -24,14 +20,24 @@ export const initializePassport = (sessionsService) => {
 
   passport.use(
     "login",
-    new CustomStrategy({ passReqToCallback: true }, async (req, done) => {
+    new CustomStrategy(async (req, done) => {
       try {
-        const { email, password } = req.body;
-        const user = await sessionsService.login({ email, password });
+        const user = await sessionsService.login(req.body);
         return done(null, user);
       } catch (error) {
         return done(error);
       }
     }),
+  );
+
+  passport.use(
+    "current",
+    new JwtStrategy(
+      { jwtFromRequest: cookieExtractor, secretOrKey: env.JWT_SECRET },
+      (payload, done) => {
+        const { id, email, role } = payload;
+        return done(null, { id, email, role });
+      },
+    ),
   );
 };

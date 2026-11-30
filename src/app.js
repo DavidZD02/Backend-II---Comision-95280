@@ -13,7 +13,7 @@ import SessionsService from "./services/sessions.service.js";
 
 import healthRouter from "./routes/health.router.js";
 import createEventsRouter from "./routes/events.router.js";
-import createSessionsRouter from "./routes/sessions.router.js";
+import sessionsRouter from "./routes/sessions.router.js";
 
 import { notFound } from "./middlewares/notFound.middleware.js";
 import { errorHandler } from "./middlewares/errorHandler.middleware.js";
@@ -36,7 +36,7 @@ app.use(passport.initialize());
 
 app.use("/api/health", healthRouter);
 app.use("/api/events", createEventsRouter(eventsService));
-app.use("/api/sessions", createSessionsRouter(sessionsService));
+app.use("/api/sessions", sessionsRouter);
 
 app.use(notFound);
 app.use(errorHandler);
