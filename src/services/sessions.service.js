@@ -2,7 +2,7 @@ import UserDTO from "../dto/user.dto.js";
 import AppError from "../utils/appError.js";
 import { createHash, isValidPassword } from "../utils/hash.js";
 import { generateToken } from "../utils/jwt.js";
-import { validateRequiredStrings } from "../utils/validations.js";
+import { validateRequiredStrings } from "../utils/validation.js";
 
 export default class SessionsService {
   constructor(usersRepository) {
