@@ -7,9 +7,8 @@ const cookieOptions = {
   secure: env.NODE_ENV === "production",
 };
 
-export const register = (sessionsService) => async (req, res) => {
-  const user = await sessionsService.register(req.body);
-  res.status(201).json({ status: "success", payload: user });
+export const register = (req, res) => {
+  res.status(201).json({ status: "success", payload: req.user });
 };
 
 export const login = (sessionsService) => async (req, res) => {
