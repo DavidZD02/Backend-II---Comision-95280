@@ -1,33 +1,22 @@
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import request from "supertest";
-import mongoose from "mongoose";
-import { MongoMemoryServer } from "mongodb-memory-server";
+import { setupTestApp } from "./helpers/setup.js";
 
-let mongoServer;
 let app;
 let User;
+let teardown;
 
 before(async () => {
-  mongoServer = await MongoMemoryServer.create();
-
-  process.env.MONGO_URL = mongoServer.getUri();
-  process.env.JWT_SECRET = "secreto-de-pruebas";
-
-  ({ default: app } = await import("../src/app.js"));
-  ({ default: User } = await import("../src/models/User.js"));
-
-  await mongoose.connect(process.env.MONGO_URL);
-  await User.init();
+  ({ app, User, teardown } = await setupTestApp());
 });
 
 after(async () => {
-  await mongoose.disconnect();
-  await mongoServer.stop();
+  await teardown();
 });
 
 beforeEach(async () => {
-  await User.deleteMany({});
+  await User.deleteMany({}); // cada test empieza con la base vacía
 });
 
 const validUser = {
