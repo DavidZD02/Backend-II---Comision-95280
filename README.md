@@ -20,6 +20,12 @@ Proyecto del curso Backend II, organizado por capas y construido por entregas:
 - **Validación más precisa:** se distinguen los campos que faltan, los que no son texto y los que están vacíos (solo espacios), indicando en el mensaje qué campos fallaron.
 - **Commits descriptivos** con prefijos (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`).
 
+### Mejoras incorporadas en la Pre-entrega 4 a partir del feedback de la Pre-entrega 3
+
+- **Tests de autenticación:** se suman 13 tests de login, JWT, cookie `currentUser`, `/current` y logout, además de los 10 de registro (ver [Tests](#tests)).
+- **Tests independientes del entorno:** los tests fuerzan `NODE_ENV=test`, así un `.env` local con `NODE_ENV=production` no los afecta (en `production` la cookie lleva `Secure` y no viajaría por `http://`).
+- **Instalación para correr los tests documentada:** las librerías de testing son `devDependencies`; si el entorno tiene `NODE_ENV=production`, `npm install` las omite. El README indica cómo instalarlas igual (`npm install --include=dev`).
+
 ## Temática
 
 **Torneos deportivos con inscripción individual.** Cada jugador se inscribe por su cuenta a un torneo (ajedrez, tenis, pádel, atletismo, e-sports 1v1, etc.).
@@ -54,6 +60,8 @@ Desarrollo y pruebas:
 
 ## Instalación
 
+Requisito: **Node.js 20 o superior** (el proyecto usa módulos ESM y el test runner nativo `node --test`).
+
 1. Clonar el repositorio:
 
 ```bash
@@ -61,11 +69,19 @@ git clone https://github.com/DavidZD02/Backend-II---Comision-95280.git
 cd Backend-II---Comision-95280
 ```
 
-2. Instalar las dependencias:
+2. Instalar las dependencias, **incluidas las de desarrollo** (las necesitan los tests):
 
 ```bash
 npm install
 ```
+
+> ⚠️ Si tu terminal tiene la variable de entorno `NODE_ENV=production`, `npm install` **omite las `devDependencies`** (supertest y mongodb-memory-server) y `npm test` falla con `Cannot find package 'supertest'`. En ese caso instala con:
+>
+> ```bash
+> npm install --include=dev
+> ```
+>
+> No uses `npm install --production` ni `npm install --omit=dev` si vas a ejecutar los tests.
 
 3. Crear el archivo `.env` a partir de `.env.example` y completar los valores:
 
@@ -78,7 +94,7 @@ cp .env.example .env
 | Variable | Descripción | Obligatoria | Por defecto |
 |---|---|---|---|
 | `PORT` | Puerto del servidor | No | `8080` |
-| `NODE_ENV` | Entorno de ejecución (`development` / `production`). En `production` la cookie se envía con `secure: true` | No | `development` |
+| `NODE_ENV` | Entorno de ejecución (`development` / `production` / `test`). En `production` la cookie se envía con `secure: true` | No | `development` |
 | `MONGO_URL` | Cadena de conexión a MongoDB Atlas, incluyendo el nombre de la base de datos | **Sí** | — |
 | `JWT_SECRET` | Secreto para firmar y verificar los JWT | **Sí** | — |
 | `JWT_EXPIRES_IN` | Tiempo de expiración del JWT (formato `15m`, `1h`, `7d`) | No | `1h` |
@@ -104,6 +120,14 @@ Para generar un `JWT_SECRET` aleatorio:
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
+
+Valores de `NODE_ENV` según cómo se ejecuta el proyecto:
+
+| Comando | `NODE_ENV` | Cookie `currentUser` | De dónde sale |
+|---|---|---|---|
+| `npm run dev` / `npm start` en local | `development` | Sin `Secure` (funciona con `http://localhost`) | `.env` (o el valor por defecto) |
+| `npm test` | `test` | Sin `Secure` | Lo fija `tests/helpers/setup.js`, **sin importar lo que diga el `.env`** |
+| Despliegue en un servidor con HTTPS | `production` | Con `Secure` (solo viaja por HTTPS) | Variable de entorno del servidor |
 
 Si falta una variable obligatoria, la aplicación no arranca y muestra cuál falta:
 
@@ -333,18 +357,7 @@ curl http://localhost:8080/api/sessions/current -b cookies.txt   # → 401
 
 ### Casos verificados
 
-**Registro:** cubierto por los tests automatizados (ver [Tests](#tests)).
-
-**Autenticación** (verificado manualmente en Postman):
-
-| # | Caso | Resultado esperado |
-|---|---|---|
-| 1 | Flujo completo: registro → login → `/current` → logout → `/current` | `201` → `200` + cookie → `200` → `200` → `401` |
-| 2 | Login con email inexistente | `401` `Credenciales inválidas` |
-| 3 | Login con contraseña incorrecta | `401` `Credenciales inválidas` (mismo mensaje que el caso 2) |
-| 4 | `/current` sin cookie | `401` `No autenticado` |
-| 5 | `/current` con token manipulado | `401` `No autenticado` |
-| 6 | Payload del JWT | Contiene `id`, `email`, `role`, `iat` y `exp`; nunca `password` |
+Todos los casos de la consigna (registro, login, `/current`, logout y el flujo completo) están cubiertos por los **tests automatizados** (ver [Tests](#tests)) y también se verificaron manualmente en Postman.
 
 ### Evidencias
 
@@ -370,21 +383,34 @@ Usuario guardado en MongoDB Atlas con la contraseña hasheada:
 
 ## Tests
 
-Tests de integración del endpoint `POST /api/sessions/register`, en `tests/sessions.register.test.js`.
+23 tests de integración de las rutas de `sessions`, en dos archivos:
+
+| Archivo | Cubre | Tests |
+|---|---|---|
+| `tests/sessions.register.test.js` | Registro: validaciones, normalización, hash, rol y condición de carrera | 10 |
+| `tests/sessions.auth.test.js` | Login, JWT, cookie `currentUser`, `/current`, logout y flujo completo | 13 |
+
+### Cómo ejecutarlos
 
 ```bash
+npm install          # completo, con devDependencies (ver Instalación)
 npm test
 ```
 
-**No necesitan `.env` ni conexión a Atlas.** Cada ejecución levanta una base MongoDB temporal en memoria (`mongodb-memory-server`), que se elimina al terminar, por lo que los tests nunca tocan la base real. La primera ejecución descarga el binario de MongoDB (unos 100 MB), lo que puede tardar un poco.
+- **No necesitan `.env` ni conexión a Atlas.** Cada archivo levanta una base MongoDB temporal en memoria (`mongodb-memory-server`), que se elimina al terminar, por lo que los tests nunca tocan la base real.
+- **No dependen del `NODE_ENV` del entorno.** `tests/helpers/setup.js` fija `NODE_ENV=test`, `JWT_SECRET` y `JWT_EXPIRES_IN=1h` antes de cargar la app. Como dotenv no sobrescribe variables ya definidas, un `.env` local (aunque tenga `NODE_ENV=production`) no interfiere.
+- La primera ejecución descarga el binario de MongoDB (unos 100 MB), lo que puede tardar un poco.
 
-Cómo funcionan:
+Si `npm test` falla con `Cannot find package 'supertest'` o `'mongodb-memory-server'`, las `devDependencies` no se instalaron (pasa con `NODE_ENV=production`): ejecuta `npm install --include=dev` y vuelve a probar.
+
+### Cómo funcionan
 
 - **supertest** hace las peticiones directamente sobre la `app` exportada por `app.js`, sin levantar el servidor. Por eso `app.js` y `server.js` están separados.
-- Las variables de entorno de prueba se definen **antes** de importar la app, porque `env.config.js` las valida al cargarse.
+- **`request.agent(app)`** guarda y reenvía las cookies entre peticiones, como un navegador, para probar login → `/current` → logout.
+- `tests/helpers/setup.js` centraliza la configuración común: base en memoria, variables de entorno, carga de la app y cierre.
 - Antes de cada test se vacía la colección `users`, así cada test es independiente del resto.
 
-Casos cubiertos:
+### Casos cubiertos: registro
 
 | # | Caso | Resultado esperado |
 |---|---|---|
@@ -399,15 +425,35 @@ Casos cubiertos:
 | 9 | Envío de `"role": "admin"` en el body | `201` y rol `user`, tanto en la respuesta como en la base |
 | 10 | Dos registros simultáneos con el mismo email | Uno `201` y otro `409` (no `500`), y un solo usuario en la base |
 
-Salida esperada:
+### Casos cubiertos: autenticación
+
+| # | Ruta | Caso | Resultado esperado |
+|---|---|---|---|
+| 1 | Login | Credenciales correctas | `200` y cookie `currentUser` con `HttpOnly`, `SameSite=Lax`, `Max-Age=3600` y sin `Secure` fuera de producción |
+| 2 | Login | Contenido del JWT | Solo `id`, `email`, `role`, `iat` y `exp` (sin `password`); expira en 1 hora |
+| 3 | Login | Email con espacios y mayúsculas | `200` (se normaliza antes de buscar) |
+| 4 | Login | Email inexistente y contraseña incorrecta | `401` `Credenciales inválidas` en ambos, con respuestas idénticas y sin cookie |
+| 5 | Login | Falta `password` | `400` `Faltan campos obligatorios: password` |
+| 6 | `/current` | Con la cookie del login | `200` con solo `{ id, email, role }` |
+| 7 | `/current` | Sin cookie | `401` `No autenticado` |
+| 8 | `/current` | Token manipulado (`role` cambiado a `admin`) | `401` `No autenticado` |
+| 9 | `/current` | Token firmado con otra clave | `401` |
+| 10 | `/current` | Token expirado | `401` `No autenticado` |
+| 11 | Logout | Con sesión activa | `200` `Sesión cerrada` y cookie eliminada |
+| 12 | Logout | Sin sesión activa | `200` |
+| 13 | Flujo | Registro → login → `/current` → logout → `/current` | `201` → `200` → `200` → `200` → `401` |
+
+Salida esperada (resumen):
 
 ```
+▶ POST /api/sessions/login
+  ✔ responde 200 y guarda el JWT en la cookie currentUser con las opciones de seguridad
+  ...
 ▶ POST /api/sessions/register
-  ✔ registra un usuario y no devuelve la contraseña
   ...
   ✔ responde 409 (no 500) si dos registros simultáneos usan el mismo email
-ℹ tests 10
-ℹ pass 10
+ℹ tests 23
+ℹ pass 23
 ℹ fail 0
 ```
 
@@ -644,7 +690,10 @@ Backend-II---Comision-95280/
 │       ├── appError.js
 │       └── validation.js
 ├── tests/
-│   └── sessions.register.test.js
+│   ├── helpers/
+│   │   └── setup.js
+│   ├── sessions.register.test.js
+│   └── sessions.auth.test.js
 ├── docs/
 │   ├── register-postman.png
 │   ├── register-atlas.png
